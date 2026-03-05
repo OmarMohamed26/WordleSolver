@@ -1,6 +1,6 @@
 import json
 import numpy as np
-
+import math
 
 def pattern(guess: str, answer: str, word_length: int = 5) -> int:  #Changed pattern function to encode output
     """Return Wordle-style pattern for a `guess` against an `answer`.
@@ -87,12 +87,27 @@ def read_json_list(path: str) -> list:
         raise ValueError(f"JSON at {path} does not contain a list")
     return data
 
-def precompute_matrix(targets: list , guesses: list , pattern_count: list , matrix: np.ndarray) -> np.array:
+def precompute_matrix(targets: list , guesses: list , pattern_count_list: np.ndarray , matrix: np.ndarray) -> np.array:
     for i, guess in enumerate(guesses):
         for j, target in enumerate(targets):
             encoded_number = pattern(guess, target , 5)
             matrix[i, j] = encoded_number
-            pattern_count[encoded_number] += 1
+            pattern_count_list[i , encoded_number] += 1
+
+def entropy_calculator(pattern_count_list: np.ndarray , guesses_len: int , targets_len: int , entropy_list: list ) -> list[float]:
+    pattern_count = 243
+    entropy = 0
+    for i in range(guesses_len):
+        for j in range(pattern_count):
+            probability = pattern_count_list[i, j] / targets_len
+            if pattern_count_list[i , j] <= 0:
+                continue
+            else:
+                entropy += -(probability) * (math.log(probability, 2))
+        entropy_list[i] = entropy
+    entropy_list.sort(reverse=True)
+
+
 
 if __name__ == "__main__":
     # Small self-checks when run as a script.
@@ -113,7 +128,11 @@ if __name__ == "__main__":
 
     targets = read_json_list("targets_5_letter.json")
     guesses = read_json_list("dictionary_5_letter.json")
-    pattern_count = [0] * 243
+    pattern_count = 243
+    pattern_count_list = np.zeros((len(guesses) , pattern_count) , dtype = np.uint8)
     matrix = np.zeros(( len(guesses), len(targets) ), dtype =np.uint8)
-    precompute_matrix(targets, guesses, pattern_count, matrix)
+    precompute_matrix(targets, guesses, pattern_count_list, matrix)
+    entropy_list = [0] * len(guesses)
+
+
 
