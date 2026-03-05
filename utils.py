@@ -1,7 +1,8 @@
 import json
+import numpy as np
 
 
-def pattern(guess: str, answer: str, word_length: int = 5) -> list[int]:
+def pattern(guess: str, answer: str, word_length: int = 5) -> int:  #Changed pattern function to encode output
     """Return Wordle-style pattern for a `guess` against an `answer`.
 
     Status codes: 0 = gray, 1 = yellow, 2 = green.
@@ -22,7 +23,7 @@ def pattern(guess: str, answer: str, word_length: int = 5) -> list[int]:
         >>> pattern('apple', 'apply')  # last 'e' vs 'y'
         [2, 2, 2, 2, 0]
         >>> pattern('apple', 'happy')  # repeated 'p' handling
-        [0, 2, 1, 0, 0]
+        [0, 1, 2, 0, 0]
     """
 
     if len(guess) != word_length or len(answer) != word_length:
@@ -47,8 +48,11 @@ def pattern(guess: str, answer: str, word_length: int = 5) -> list[int]:
         if out[i] == 0 and remaining.get(ch, 0) > 0:
             out[i] = 1
             remaining[ch] -= 1
-
-    return out
+    # Will use simple for loop to encode the list into a base 3 integer
+    encoded_num = 0
+    for i, num in enumerate(out):
+        encoded_num += num * (3 ** i)
+    return encoded_num
 
 
 def filter_candidates(
@@ -83,6 +87,12 @@ def read_json_list(path: str) -> list:
         raise ValueError(f"JSON at {path} does not contain a list")
     return data
 
+def precompute_matrix(targets: list , guesses: list , pattern_count: list , matrix: np.ndarray) -> np.array:
+    for i, guess in enumerate(guesses):
+        for j, target in enumerate(targets):
+            encoded_number = pattern(guess, target , 5)
+            matrix[i, j] = encoded_number
+            pattern_count[encoded_number] += 1
 
 if __name__ == "__main__":
     # Small self-checks when run as a script.
@@ -100,3 +110,10 @@ if __name__ == "__main__":
     observed = pattern("apple", "apply")
     candidates = filter_candidates(words, guess, observed)
     print("candidates for guess", guess, "with pattern", observed, "->", candidates)
+
+    targets = read_json_list("targets_5_letter.json")
+    guesses = read_json_list("dictionary_5_letter.json")
+    pattern_count = [0] * 243
+    matrix = np.zeros(( len(guesses), len(targets) ), dtype =np.uint8)
+    precompute_matrix(targets, guesses, pattern_count, matrix)
+
