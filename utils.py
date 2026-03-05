@@ -2,6 +2,9 @@ import json
 import numpy as np
 import math
 
+from numpy.testing.overrides import get_overridable_numpy_array_functions
+
+
 def pattern(guess: str, answer: str, word_length: int = 5) -> int:  #Changed pattern function to encode output
     """Return Wordle-style pattern for a `guess` against an `answer`.
 
@@ -87,25 +90,27 @@ def read_json_list(path: str) -> list:
         raise ValueError(f"JSON at {path} does not contain a list")
     return data
 
-def precompute_matrix(targets: list , guesses: list , pattern_count_list: np.ndarray , matrix: np.ndarray) -> np.array:
+def precompute_matrix(targets: list , guesses: list , pattern_count_list: np.ndarray , matrix: np.ndarray):
     for i, guess in enumerate(guesses):
         for j, target in enumerate(targets):
             encoded_number = pattern(guess, target , 5)
             matrix[i, j] = encoded_number
             pattern_count_list[i , encoded_number] += 1
 
-def entropy_calculator(pattern_count_list: np.ndarray , guesses_len: int , targets_len: int , entropy_list: list ) -> list[float]:
-    pattern_count = 243
-    entropy = 0
-    for i in range(guesses_len):
-        for j in range(pattern_count):
+def entropy_calculator(pattern_count_list: np.ndarray , guesses: list  , targets_len: int) -> dict:
+    PATTERN_COUNT = 243
+    entropy_dict = {}
+    for i,guess in enumerate(guesses):
+        entropy = 0
+        for j in range(PATTERN_COUNT):
             probability = pattern_count_list[i, j] / targets_len
             if pattern_count_list[i , j] <= 0:
                 continue
             else:
                 entropy += -(probability) * (math.log(probability, 2))
-        entropy_list[i] = entropy
-    entropy_list.sort(reverse=True)
+        entropy_dict[guess] = entropy
+    sorted_entropy_dict = dict(sorted(entropy_dict.items(), key= lambda item: item[1] , reverse=True))
+    return sorted_entropy_dict
 
 
 
@@ -133,6 +138,4 @@ if __name__ == "__main__":
     matrix = np.zeros(( len(guesses), len(targets) ), dtype =np.uint8)
     precompute_matrix(targets, guesses, pattern_count_list, matrix)
     entropy_list = [0] * len(guesses)
-
-
-
+    entropy_dict = entropy_calculator(pattern_count_list, guesses, len(targets))
