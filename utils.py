@@ -200,6 +200,9 @@ if __name__ == "__main__":
             if len(guess_word) != 5:
                 print("Please enter a 5 letter word")
                 continue
+            if guess_word not in targets:
+                print("Please enter a valid word")
+                continue
             else:
                 break
         while True:
