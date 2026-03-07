@@ -2,6 +2,27 @@ import json
 import numpy as np
 import math
 
+PATTERN_COUNT = 243
+
+def _list_to_int(list_encoding: list[int]) -> int:
+    """Converts a list of integers (0, 1, 2) to its base-3 integer representation."""
+    encoded_num = 0
+    for i, num in enumerate(list_encoding):
+        encoded_num += num * (3 ** i)
+    return encoded_num
+
+
+def read_json_list(path: str) -> list:
+    """Read a JSON file and return its top-level list.
+
+    Raises ValueError if the JSON root is not a list.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise ValueError(f"JSON at {path} does not contain a list")
+    return data
+
 
 def pattern(guess: str, answer: str, word_length: int = 5) -> int:  # Changed pattern function to encode output
     """Return Wordle-style pattern for a `guess` against an `answer`.
@@ -49,86 +70,129 @@ def pattern(guess: str, answer: str, word_length: int = 5) -> int:  # Changed pa
         if out[i] == 0 and remaining.get(ch, 0) > 0:
             out[i] = 1
             remaining[ch] -= 1
-    # Will use simple for loop to encode the list into a base 3 integer
-    encoded_num = 0
-    for i, num in enumerate(out):
-        encoded_num += num * (3 ** i)
-    return encoded_num
+    # now the pattern have been made correctly
+        
+    return _list_to_int(out)
 
-
-def filter_candidates(
-        answers: list[str], guess: str, pattern_expected: list[int], word_length: int = 5
-) -> list[str]:
-    """Return words from `answers` that would produce `pattern_expected`
-    when `guess` is compared to them.
+def filter_candidates(guess_word: str, pattern_expected_list: list[int], current_target_indices: list[int], all_guesses: list[str], full_matrix: np.ndarray) -> list[int]:
+    """
+    Filters the current set of possible target word indices based on a guess and received feedback.
+    Uses the precomputed full pattern matrix for efficiency.
 
     Args:
-        answers: iterable of candidate answer words (strings).
-        guess: the guessed word.
-        pattern_expected: list of integers (0/1/2) expected for guess vs answer.
-        word_length: expected length of words (default 5).
+        guess_word: The word that was guessed.
+        pattern_expected_list: The feedback pattern received, as a list of integers (0/1/2).
+        current_target_indices: A list of indices representing the currently possible target words.
+        all_guesses: The full list of all allowed guess words (used to find guess_word's index).
+        full_matrix: The precomputed full pattern matrix.
+
+    Returns:
+        list[int]: A new list of indices representing the filtered set of possible target words.
     """
-    # Added small loop which encodes pattern list into ternary number
-    encoded_pattern = 0
-    for i, num in enumerate(pattern_expected):
-        encoded_pattern += num * (3 ** i)
+    encoded_pattern = _list_to_int(pattern_expected_list)
+    
+    try:
+        guess_idx = all_guesses.index(guess_word)
+    except ValueError:
+        # This case should ideally not happen if guess_word is always from all_guesses
+        print(f"Warning: Guess word '{guess_word}' not found in all_guesses list.")
+        return []
 
-    out: list[str] = []
-    for word in answers:
-        if len(word) != word_length:
-            continue
-        if pattern(guess, word, word_length) == encoded_pattern:
-            out.append(word)
-    return out
+    new_target_indices: list[int] = []
+    for target_original_idx in current_target_indices:
+        if full_matrix[guess_idx, target_original_idx] == encoded_pattern:
+            new_target_indices.append(target_original_idx)
+            
+    return new_target_indices
 
 
-def read_json_list(path: str) -> list:
-    """Read a JSON file and return its top-level list.
-
-    Raises ValueError if the JSON root is not a list.
+def _precompute_all_patterns(all_guesses: list[str], all_initial_targets: list[str], word_length: int = 5):
     """
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, list):
-        raise ValueError(f"JSON at {path} does not contain a list")
-    return data
+    Computes the full pattern matrix and the corresponding pattern count list
+    for all possible guesses against all initial target words.
 
+    Args:
+        all_guesses: List of all allowed guess words.
+        all_initial_targets: List of all initial possible secret words.
+        word_length: Expected length of words (default 5).
 
-# Function to fill precompute matrix add count pattern occurrences
-def precompute_matrix(targets: list, guesses: list, pattern_count_list: np.ndarray, matrix: np.ndarray):
-    for i, guess in enumerate(guesses):
-        for j, target in enumerate(targets):
-            encoded_number = pattern(guess, target, 5)
-            matrix[i, j] = encoded_number
-            pattern_count_list[i, encoded_number] += 1
+    Returns:
+        tuple: A tuple containing:
+            - full_matrix (np.ndarray): Shape (len(all_guesses), len(all_initial_targets))
+              stores the encoded pattern for each guess-target pair.
+            - full_pattern_count_list (np.ndarray): Shape (len(all_guesses), PATTERN_COUNT)
+              stores the count of each pattern occurrence for every guess against all initial targets.
+    """
+    num_guesses = len(all_guesses)
+    num_targets = len(all_initial_targets)
+
+    full_matrix = np.zeros((num_guesses, num_targets), dtype=np.uint8)
+    full_pattern_count_list = np.zeros((num_guesses, PATTERN_COUNT), dtype=np.uint16)
+
+    print("Precomputing all patterns... This may take a moment.")
+    for i, guess in enumerate(all_guesses):
+        for j, target in enumerate(all_initial_targets):
+            encoded_number = pattern(guess, target, word_length)
+            full_matrix[i, j] = encoded_number
+            full_pattern_count_list[i, encoded_number] += 1
+        if i % 1000 == 0 and i > 0:
+            print(f"  Processed {i}/{num_guesses} guesses...")
+    print("Precomputation complete.")
+    return full_matrix, full_pattern_count_list
 
 
 # Entropy calculator calculates the entropy for each of the 13k guesses over the list of targets based on the patterns received
 # then stores each guess as a key with it's entropy as the value in a dictionary
 
-def entropy_calculator(pattern_count_list: np.ndarray, guesses: list, targets_len: int, targets: list,
-                       target_flag: bool) -> dict:
-    PATTERN_COUNT = 243
+def entropy_calculator(all_guesses: list[str], all_targets: list[str], current_target_indices: list[int], full_matrix: np.ndarray) -> dict:
+    """
+    Calculates the entropy for each guess based on the current set of possible targets.
+    Uses the precomputed full pattern matrix for efficiency.
+
+    Args:
+        all_guesses: The full list of all allowed guess words.
+        all_targets: The full list of all initial possible secret words.
+        current_target_indices: A list of indices representing the currently possible target words.
+        full_matrix: The precomputed full pattern matrix (all_guesses x all_targets).
+
+    Returns:
+        dict: A dictionary mapping guess words to their calculated entropy, sorted by entropy (descending).
+    """
+    num_guesses = len(all_guesses)
+    num_current_targets = len(current_target_indices)
+
+    if num_current_targets == 0:
+        return {} # No targets left, no entropy
+
+    # Create a temporary pattern_count_list for the current round's targets
+    current_round_pattern_count_list = np.zeros((num_guesses, PATTERN_COUNT), dtype=np.uint16)
+
+    # Populate current_round_pattern_count_list using the full_matrix and current_target_indices
+    # This avoids re-calculating patterns
+    for guess_idx in range(num_guesses):
+        for target_original_idx in current_target_indices:
+            encoded_number = full_matrix[guess_idx, target_original_idx]
+            current_round_pattern_count_list[guess_idx, encoded_number] += 1
+            
     entropy_dict = {}
-    for i, guess in enumerate(guesses):
+    current_target_words_set = {all_targets[idx] for idx in current_target_indices} # For efficient tie-breaker check
+
+    for guess_idx, guess_word in enumerate(all_guesses):
         entropy = 0
-        for j in range(PATTERN_COUNT):
-            probability = pattern_count_list[i, j] / targets_len
-            if pattern_count_list[i, j] <= 0:
-                continue
-            else:
+        for pattern_code in range(PATTERN_COUNT):
+            count = current_round_pattern_count_list[guess_idx, pattern_code]
+            if count > 0:
+                probability = count / num_current_targets
                 entropy += -(probability) * (math.log(probability, 2))
 
-        # FIXED tie-breaker: give valid targets a tiny boost so they win ties
-        if guess in targets:
-            entropy += 1e-6
+        # Tie-breaker: give valid targets a tiny boost so they win ties
+        if guess_word in current_target_words_set:
+            entropy += 1e-6 # A small epsilon to break ties for actual target words
 
-        if target_flag:
-            if guess in targets:
-                entropy_dict[guess] = entropy
-        else:
-            entropy_dict[guess] = entropy
+        entropy_dict[guess_word] = entropy
+            
     sorted_entropy_dict = dict(sorted(entropy_dict.items(), key=lambda item: item[1], reverse=True))
+
     return sorted_entropy_dict
 
 
@@ -138,17 +202,39 @@ def print_highest_entropy(entropy_dict: dict):
             break
         print(f"{i}. {word} , entropy = {entropy:.4f}")
 
+def _report_entropy_metrics(current_entropy: float, best_guess_entropy: float, best_guess_word: str):
+    """
+    Prints the entropy and information gain metrics as specified in the assignment PDF.
+
+    Args:
+        current_entropy: The current prior entropy H(W) = log2|C|.
+        best_guess_entropy: The best guess's expected feedback entropy H(Y).
+        best_guess_word: The word corresponding to the best_guess_entropy.
+    """
+    # As per PDF: I(W; Y) = H(Y)
+    information_gain = best_guess_entropy
+    
+    # As per PDF: H(W|Y) = H(W) - H(Y)
+    expected_posterior_entropy = current_entropy - best_guess_entropy
+
+    print(f"Information gain = {information_gain:.4f}")
+    print(f"Current entropy = {current_entropy:.4f}")
+    print(f"Best guess expected entropy = {best_guess_entropy:.4f}")
+    print(f"Expected posterior entropy = {expected_posterior_entropy:.4f}")
+    print(f"BEST={best_guess_word}")
+
 
 # Encodes the wordle feedback into a list which can be passed to the filter
 def str_encoder(wordle_feedback: str) -> list:
-    pattern_list = []
-    for letter in wordle_feedback:
+    pattern_list = [0] * 5
+    for i ,letter in enumerate(wordle_feedback):
         if letter == "r":
-            pattern_list.append(0)
+            pattern_list[i] = 0
         elif letter == "y":
-            pattern_list.append(1)
+            pattern_list[i] = 1
         else:
-            pattern_list.append(2)
+            pattern_list[i] = 2
+            
     return pattern_list
 
 
@@ -160,48 +246,92 @@ def current_entropy_calculator(targets_len: int) -> float:
 
 
 if __name__ == "__main__":
-    # Read Json lists
-    guesses = read_json_list("dictionary_5_letter.json")
-    targets = read_json_list("targets_5_letter.json")
+    import os
+    import time
 
-    # Made pattern_count_list to count the number of times each pattern occurs for each of the 13k guesses
-    pattern_count = 243
-    pattern_count_list = np.zeros((len(guesses), pattern_count), dtype=np.uint16)
+    # Define paths for JSON and cache files
+    DICTIONARY_FILE = "dictionary_5_letter.json"
+    TARGETS_FILE = "targets_5_letter.json"
+    FULL_MATRIX_CACHE = "_full_pattern_matrix.npy"
+    FULL_PATTERN_COUNTS_CACHE = "_full_pattern_count_list.npy"
 
-    # Initialized precompute matrix which will store the ternary code of the feedback for every guess with each of the targets then called func. to fill it
-    matrix = np.zeros((len(guesses), len(targets)), dtype=np.uint8)
-    precompute_matrix(targets, guesses, pattern_count_list, matrix)
+    # Read Json lists (renamed for clarity as these represent ALL possible words)
+    all_guesses = read_json_list(DICTIONARY_FILE)
+    all_targets = read_json_list(TARGETS_FILE)
 
-    # filled entropy dictionary
-    entropy_dict = entropy_calculator(pattern_count_list, guesses, len(targets), targets, False)
+    # --- Caching Logic ---
+    full_matrix = None
+    full_pattern_count_list = None
+    cache_valid = False
 
-    # Calculated current entropy and initialized wordle_feedback to access while loop also initialzed best guess entropy
-    current_entropy = current_entropy_calculator(len(targets))
-    wordle_feedback = "rrrrr"
+    if (os.path.exists(FULL_MATRIX_CACHE) and
+            os.path.exists(FULL_PATTERN_COUNTS_CACHE) and
+            os.path.exists(DICTIONARY_FILE) and
+            os.path.exists(TARGETS_FILE)):
+        
+        # Check if cache files are newer than source JSON files
+        matrix_mtime = os.path.getmtime(FULL_MATRIX_CACHE)
+        counts_mtime = os.path.getmtime(FULL_PATTERN_COUNTS_CACHE)
+        dict_mtime = os.path.getmtime(DICTIONARY_FILE)
+        targets_mtime = os.path.getmtime(TARGETS_FILE)
+
+        if (matrix_mtime > dict_mtime and matrix_mtime > targets_mtime and 
+                counts_mtime > dict_mtime and counts_mtime > targets_mtime):
+            print("Loading precomputed data from cache...")
+            try:
+                loaded_full_matrix = np.load(FULL_MATRIX_CACHE)
+                loaded_full_pattern_count_list = np.load(FULL_PATTERN_COUNTS_CACHE)
+                
+                # Basic validation for loaded data shape (optional but good practice)
+                if (loaded_full_matrix.shape == (len(all_guesses), len(all_targets)) and
+                        loaded_full_pattern_count_list.shape == (len(all_guesses), PATTERN_COUNT)):
+                    full_matrix = loaded_full_matrix
+                    full_pattern_count_list = loaded_full_pattern_count_list
+                    cache_valid = True
+                else:
+                    print("Cached data dimensions do not match current word lists. Recomputing...")
+            except Exception as e:
+                print(f"Error loading cache: {e}. Recomputing...")
+        else:
+            print("Cached data is stale. Recomputing...")
+    
+    if not cache_valid:
+        print("Precomputing and saving data to cache...")
+        full_matrix, full_pattern_count_list = _precompute_all_patterns(all_guesses, all_targets)
+        np.save(FULL_MATRIX_CACHE, full_matrix)
+        np.save(FULL_PATTERN_COUNTS_CACHE, full_pattern_count_list)
+        print("Data saved to cache.")
+    # --- End Caching Logic ---
+
+    # Initialize current state variables
+    current_targets = list(range(len(all_targets))) # Store indices of remaining targets
+    
+    # Calculate initial entropy for the first round
+    entropy_dict = entropy_calculator(all_guesses, all_targets, current_targets, full_matrix)
+
+    current_entropy = current_entropy_calculator(len(current_targets))
+    wordle_feedback = "rrrrr" # Initial dummy feedback for loop entry
     initial_entropy = current_entropy
-    info_gain = initial_entropy - current_entropy
-    print(f"Information gain = {info_gain:.4f}")
+    
+    # Calculate best guess entropy and word for initial reporting
     best_guess_entropy = next(iter(entropy_dict.values()))
-    new_targets = targets
-    guess_count = 0
-    target_flag = False
+    best_guess_word = next(iter(entropy_dict.keys()))
+    
     # The actual Program starts here:
 
+
+
     print_highest_entropy(entropy_dict)
-    print(f"Current entropy = {current_entropy:.4f} ")
-    print(f"Best guess expected entropy = {best_guess_entropy:.4f}")
-    Excpected_posterior = current_entropy - best_guess_entropy
-    print(f"Expected posterior entropy = {Excpected_posterior:.4f}")
-    best_guess = next(iter(entropy_dict.keys()))
-    print(f"BEST={best_guess}")
+    _report_entropy_metrics(current_entropy, best_guess_entropy, best_guess_word)
+
     while wordle_feedback != "ggggg":
         while True:
             guess_word = input("Guess word: ")
             if len(guess_word) != 5:
                 print("Please enter a 5 letter word")
                 continue
-            if guess_word not in targets:
-                print("Please enter a valid word")
+            if guess_word not in all_guesses: # Corrected validation
+                print("Please enter a valid word from the dictionary (e.g., in dictionary_5_letter.json)")
                 continue
             else:
                 break
@@ -217,32 +347,25 @@ if __name__ == "__main__":
                 wordle_feedback_list = str_encoder(wordle_feedback)
                 break
         if wordle_feedback == "ggggg":
-            print("Success! The word was:", guess_word)
+            print(f"Success! The word was: {guess_word}")
             break
 
-        new_targets = filter_candidates(new_targets, guess_word, wordle_feedback_list, 5)
-        if len(new_targets) == 1:
-            print("The answer is definitely:", new_targets[0])
+        current_targets = filter_candidates(guess_word, wordle_feedback_list, current_targets, all_guesses, full_matrix)
+        
+        if len(current_targets) == 0:
+            print("Error: No possible target words remaining. Check your feedback!")
+            break
+        elif len(current_targets) == 1:
+            print("The answer is definitely:", all_targets[current_targets[0]])
+            wordle_feedback = "ggggg" # To exit loop
+            break
 
-        pattern_count_list = np.zeros((len(guesses), pattern_count), dtype=np.uint16)
-        matrix = np.zeros((len(guesses), len(new_targets)), dtype=np.uint8)
-        precompute_matrix(new_targets, guesses, pattern_count_list, matrix)
-
-        guess_count = guess_count + 1  # Fixed increment logic
-        if guess_count >= 2:
-            target_flag = True
-
-        entropy_dict = entropy_calculator(pattern_count_list, guesses, len(new_targets), new_targets, target_flag)
-        print_highest_entropy(entropy_dict)
-        current_entropy = current_entropy_calculator(len(new_targets))
-        info_gain = initial_entropy - current_entropy
-        print(f"Information gain = {info_gain:.4f} ")
-        initial_entropy = current_entropy
+        entropy_dict = entropy_calculator(all_guesses, all_targets, current_targets, full_matrix)
+        
         best_guess_entropy = next(iter(entropy_dict.values()))
-        print(f"Current entropy = {current_entropy:.4f} ")
-        print(f"Best guess expected entropy = {best_guess_entropy:.4f}")
-        Excpected_posterior = current_entropy - best_guess_entropy
-        print(f"Expected posterior entropy = {Excpected_posterior:.4f}")
-        best_guess = next(iter(entropy_dict.keys()))
-        print("targets left:", len(new_targets))
-        print(f"BEST={best_guess}")
+        best_guess_word = next(iter(entropy_dict.keys()))
+
+        print_highest_entropy(entropy_dict)
+        current_entropy = current_entropy_calculator(len(current_targets))
+        _report_entropy_metrics(current_entropy, best_guess_entropy, best_guess_word)
+        print("Targets left:", len(current_targets))
