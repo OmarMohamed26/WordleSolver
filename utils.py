@@ -1,6 +1,7 @@
 import json
 import numpy as np
 import math
+from collections import Counter
 
 PATTERN_COUNT = 243
 
@@ -63,7 +64,6 @@ def pattern(guess: str, answer: str, word_length: int = 5) -> int:  # Changed pa
             answer_chars[i] = None
 
     # count remaining letters in the answer (excluding greens)
-    from collections import Counter
 
     remaining = Counter(ch for ch in answer_chars if ch is not None)
 
