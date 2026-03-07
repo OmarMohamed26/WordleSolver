@@ -9,6 +9,7 @@ def _list_to_int(list_encoding: list[int]) -> int:
     encoded_num = 0
     for i, num in enumerate(list_encoding):
         encoded_num += num * (3 ** i)
+
     return encoded_num
 
 
@@ -21,6 +22,7 @@ def read_json_list(path: str) -> list:
         data = json.load(f)
     if not isinstance(data, list):
         raise ValueError(f"JSON at {path} does not contain a list")
+
     return data
 
 
@@ -70,6 +72,7 @@ def pattern(guess: str, answer: str, word_length: int = 5) -> int:  # Changed pa
         if out[i] == 0 and remaining.get(ch, 0) > 0:
             out[i] = 1
             remaining[ch] -= 1
+
     # now the pattern have been made correctly
         
     return _list_to_int(out)
@@ -168,6 +171,7 @@ def entropy_calculator(all_guesses: list[str], all_targets: list[str], current_t
     current_round_pattern_count_list = np.zeros((num_guesses, PATTERN_COUNT), dtype=np.uint16)
 
     # Populate current_round_pattern_count_list using the full_matrix and current_target_indices
+
     # This avoids re-calculating patterns
     for guess_idx in range(num_guesses):
         for target_original_idx in current_target_indices:
@@ -211,10 +215,8 @@ def _report_entropy_metrics(current_entropy: float, best_guess_entropy: float, b
         best_guess_entropy: The best guess's expected feedback entropy H(Y).
         best_guess_word: The word corresponding to the best_guess_entropy.
     """
-    # As per PDF: I(W; Y) = H(Y)
     information_gain = best_guess_entropy
     
-    # As per PDF: H(W|Y) = H(W) - H(Y)
     expected_posterior_entropy = current_entropy - best_guess_entropy
 
     print(f"Information gain = {information_gain:.4f}")
@@ -245,7 +247,7 @@ def current_entropy_calculator(targets_len: int) -> float:
     return entropy
 
 
-if __name__ == "__main__":
+def run_solver():
     import os
     import time
 
